@@ -1,0 +1,4 @@
+__pycache__/
+*.pyc
+botconfig_local.py
+.env
