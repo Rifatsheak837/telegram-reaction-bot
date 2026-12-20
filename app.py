@@ -8,6 +8,7 @@ bind to $PORT, serve the webhook endpoints, and call the Bot API over HTTPS.
 import json
 import logging
 import os
+import queue
 import random
 import threading
 import urllib.error
@@ -26,7 +27,7 @@ log = logging.getLogger("reactionbot")
 app = Flask(__name__)
 
 API_BASE = "https://api.telegram.org"
-TIMEOUT = 20  # seconds for calls to the Bot API
+TIMEOUT = 10  # seconds for calls to the Bot API
 
 # Emojis already used on a given chat:message, shared by every bot in this
 # process, so several bots react with different emojis to the same post.
@@ -53,7 +54,7 @@ def pick_unique_emoji(key):
         return emoji
 
 
-def tg_api(token, method, payload=None, retries=3):
+def tg_api(token, method, payload=None, retries=2):
     """Call a Telegram Bot API method. Retries transient network errors.
 
     Returns the parsed JSON response; on total failure returns
@@ -132,6 +133,27 @@ def handle_update(bot, update):
 
 
 # --------------------------------------------------------------------------- #
+# background workers — return 200 to Telegram immediately, react in a thread
+# --------------------------------------------------------------------------- #
+_work = queue.Queue(maxsize=500)
+
+
+def _worker():
+    while True:
+        bot, update = _work.get()
+        try:
+            handle_update(bot, update)
+        except Exception:  # noqa: BLE001 - never kill the worker
+            log.exception("error handling update")
+        finally:
+            _work.task_done()
+
+
+for _ in range(4):
+    threading.Thread(target=_worker, name="tg-worker", daemon=True).start()
+
+
+# --------------------------------------------------------------------------- #
 # routes
 # --------------------------------------------------------------------------- #
 @app.route("/")
@@ -167,9 +189,9 @@ def webhook(slug):
 
     update = request.get_json(silent=True) or {}
     try:
-        handle_update(bot, update)
-    except Exception:  # noqa: BLE001 - never fail the webhook
-        log.exception("error handling update for %s", slug)
+        _work.put_nowait((bot, update))
+    except queue.Full:
+        log.warning("worker queue full; dropping update for %s", slug)
     return "ok", 200
 
 

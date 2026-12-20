@@ -39,5 +39,8 @@ BOTS_JSON=[{"slug":"testbot","token":"123:ABC","secret":"random-secret","label":
 
 4. Add the bot as an **admin** in every channel/group where it should react.
 
-Free Render web services sleep after ~15 minutes without traffic; Telegram and
-the included keep-alive workflow wake it again.
+Free Render web services sleep after ~15 minutes without traffic. Telegram
+shows a 502 while it is asleep, so `.github/workflows/keepalive.yml` pings
+`/health` every 5 minutes to keep it awake. The webhook also returns `200`
+immediately and reacts on background worker threads, so a slow Telegram API
+call can never time out the webhook.
